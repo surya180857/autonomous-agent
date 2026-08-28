@@ -1,0 +1,4 @@
+{
+  "model": "nvidia/nemotron-3.5-lightning:free",
+  "messages": [{"role": "user", "content": "You are an elite quantitative AI developer. Write ONLY valid Python code..."}]
+}

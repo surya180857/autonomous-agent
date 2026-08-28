@@ -1,0 +1,762 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Autonomous Agent — Control Center</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet"/>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+  :root {
+    --bg0: #0a0a0c;
+    --bg1: #111115;
+    --bg2: #18181e;
+    --bg3: #222228;
+    --border: #2a2a32;
+    --accent: #00d4ff;
+    --accent2: #7b5cff;
+    --green: #00e676;
+    --red: #ff3d6b;
+    --yellow: #ffd600;
+    --text: #e2e2e8;
+    --muted: #6b6b80;
+    --font: 'Inter', sans-serif;
+    --mono: 'JetBrains Mono', monospace;
+  }
+  * { margin:0; padding:0; box-sizing:border-box; }
+  body { background:var(--bg0); color:var(--text); font-family:var(--font); min-height:100vh; overflow-x:hidden; }
+
+  /* ── Header ── */
+  header {
+    display:flex; align-items:center; justify-content:space-between;
+    padding:12px 24px; background:var(--bg1); border-bottom:1px solid var(--border);
+    position:sticky; top:0; z-index:100;
+  }
+  .logo { display:flex; align-items:center; gap:10px; }
+  .logo-icon { width:32px; height:32px; background:linear-gradient(135deg,var(--accent),var(--accent2)); border-radius:8px; display:flex; align-items:center; justify-content:center; font-size:16px; }
+  .logo-text { font-size:15px; font-weight:600; letter-spacing:.5px; }
+  .logo-sub { font-size:11px; color:var(--muted); }
+  .header-right { display:flex; align-items:center; gap:16px; }
+  .status-pill { display:flex; align-items:center; gap:6px; background:var(--bg2); border:1px solid var(--border); padding:5px 12px; border-radius:20px; font-size:12px; font-weight:500; }
+  .status-dot { width:7px; height:7px; border-radius:50%; background:var(--green); box-shadow:0 0 8px var(--green); animation:pulse 2s infinite; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+  .header-stat { text-align:center; }
+  .header-stat-val { font-size:15px; font-weight:700; color:var(--accent); }
+  .header-stat-lbl { font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.8px; }
+
+  /* ── Layout ── */
+  .grid {
+    display:grid;
+    grid-template-columns: 280px 1fr 320px;
+    grid-template-rows: auto 1fr auto;
+    gap:1px; background:var(--border);
+    min-height:calc(100vh - 57px);
+  }
+  @media(max-width:1024px) { .grid { grid-template-columns:1fr 1fr; } }
+  @media(max-width:640px)  { .grid { grid-template-columns:1fr; } }
+
+  /* ── Panel ── */
+  .panel { background:var(--bg1); padding:16px; display:flex; flex-direction:column; gap:12px; }
+  .panel-title { font-size:10px; font-weight:600; text-transform:uppercase; letter-spacing:1.2px; color:var(--muted); padding-bottom:8px; border-bottom:1px solid var(--border); }
+
+  /* ── Metric Card ── */
+  .metric { background:var(--bg2); border:1px solid var(--border); border-radius:8px; padding:12px 14px; }
+  .metric-label { font-size:10px; color:var(--muted); text-transform:uppercase; letter-spacing:.8px; margin-bottom:4px; }
+  .metric-val { font-size:22px; font-weight:700; font-family:var(--mono); }
+  .metric-val.green { color:var(--green); }
+  .metric-val.red { color:var(--red); }
+  .metric-val.blue { color:var(--accent); }
+  .metric-val.purple { color:var(--accent2); }
+  .metric-sub { font-size:11px; color:var(--muted); margin-top:2px; }
+
+  /* ── Progress Bar ── */
+  .progress-wrap { background:var(--bg3); border-radius:4px; height:6px; overflow:hidden; }
+  .progress-bar { height:6px; border-radius:4px; transition:width .5s ease; }
+
+  /* ── Resource Row ── */
+  .resource-row { display:flex; flex-direction:column; gap:6px; }
+  .resource-label { display:flex; justify-content:space-between; font-size:11px; }
+  .resource-label span:last-child { color:var(--accent); font-family:var(--mono); }
+
+  /* ── Chart container ── */
+  .chart-wrap { position:relative; height:80px; }
+
+  /* ── Neural Network Canvas ── */
+  #nn-canvas { width:100%; height:260px; display:block; }
+
+  /* ── Log Terminal ── */
+  .log-terminal {
+    background:var(--bg0); border:1px solid var(--border); border-radius:8px;
+    padding:10px; height:220px; overflow-y:auto;
+    font-family:var(--mono); font-size:11px; line-height:1.6;
+    display:flex; flex-direction:column;
+  }
+  .log-terminal::-webkit-scrollbar { width:4px; }
+  .log-terminal::-webkit-scrollbar-thumb { background:var(--border); border-radius:2px; }
+  .log-line { white-space:pre-wrap; word-break:break-all; }
+  .log-INFO  { color:#5c9eff; }
+  .log-WARNING { color:var(--yellow); }
+  .log-ERROR { color:var(--red); }
+
+  /* ── Activity feed ── */
+  .activity-item { display:flex; align-items:flex-start; gap:8px; padding:7px 0; border-bottom:1px solid var(--border); }
+  .activity-dot { width:6px; height:6px; border-radius:50%; margin-top:5px; flex-shrink:0; }
+  .activity-dot.green { background:var(--green); }
+  .activity-dot.blue  { background:var(--accent); }
+  .activity-dot.red   { background:var(--red); }
+  .activity-text { font-size:12px; line-height:1.5; }
+  .activity-time { font-size:10px; color:var(--muted); }
+
+  /* ── Council Models ── */
+  .model-tag { display:inline-flex; align-items:center; gap:5px; background:var(--bg3); border:1px solid var(--border); border-radius:4px; padding:4px 8px; font-size:10px; margin:3px 2px; }
+  .model-dot { width:5px; height:5px; border-radius:50%; background:var(--green); box-shadow:0 0 6px var(--green); }
+
+  /* ── Positions Table ── */
+  .pos-table { width:100%; border-collapse:collapse; font-size:12px; }
+  .pos-table th { text-align:left; font-size:10px; font-weight:500; color:var(--muted); text-transform:uppercase; padding:6px 4px; border-bottom:1px solid var(--border); }
+  .pos-table td { padding:7px 4px; border-bottom:1px solid var(--border); }
+  .badge { display:inline-block; padding:2px 7px; border-radius:4px; font-size:10px; font-weight:600; }
+  .badge.buy  { background:rgba(0,230,118,.15); color:var(--green); }
+  .badge.sell { background:rgba(255,61,107,.15); color:var(--red); }
+  .badge.hold { background:rgba(107,107,128,.15); color:var(--muted); }
+
+  /* ── Chat Panel ── */
+  .chat-panel { display:flex; flex-direction:column; height:100%; min-height:400px; }
+  .chat-messages { flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:10px; padding:10px 0; min-height:200px; max-height:calc(100vh - 350px); }
+  .chat-messages::-webkit-scrollbar { width:3px; }
+  .chat-messages::-webkit-scrollbar-thumb { background:var(--border); border-radius:2px; }
+  .chat-bubble { max-width:88%; padding:9px 13px; border-radius:12px; font-size:13px; line-height:1.5; }
+  .chat-bubble.user { background:var(--accent2); color:#fff; align-self:flex-end; border-bottom-right-radius:3px; }
+  .chat-bubble.agent { background:var(--bg2); border:1px solid var(--border); align-self:flex-start; border-bottom-left-radius:3px; }
+  .chat-bubble.agent .agent-tag { font-size:10px; color:var(--accent); font-weight:600; margin-bottom:4px; }
+  .chat-input-row { display:flex; gap:8px; padding-top:10px; border-top:1px solid var(--border); }
+  .chat-input { flex:1; background:var(--bg2); border:1px solid var(--border); border-radius:8px; padding:9px 12px; color:var(--text); font-family:var(--font); font-size:13px; outline:none; }
+  .chat-input:focus { border-color:var(--accent); }
+  .chat-send { background:var(--accent); border:none; border-radius:8px; padding:9px 16px; color:#000; font-weight:600; font-size:13px; cursor:pointer; transition:opacity .2s; }
+  .chat-send:hover { opacity:.85; }
+  .mic-btn { background:var(--bg2); border:1px solid var(--border); border-radius:8px; padding:9px 12px; cursor:pointer; font-size:15px; transition:background .2s; }
+  .mic-btn.active { background:rgba(255,61,107,.2); border-color:var(--red); animation:pulse 1s infinite; }
+  .chat-typing { font-size:12px; color:var(--muted); padding:4px 0; min-height:20px; }
+
+  /* ── Watchlist pills ── */
+  .watchlist-pill { display:inline-block; background:var(--bg3); border:1px solid var(--border); border-radius:4px; padding:3px 8px; font-size:11px; font-family:var(--mono); margin:2px; color:var(--accent); }
+
+  /* ── Survival gauge ── */
+  .gauge-wrap { display:flex; flex-direction:column; align-items:center; gap:4px; }
+  canvas.gauge { max-width:120px; }
+
+  /* ── Section divider ── */
+  .section { display:flex; flex-direction:column; gap:8px; }
+</style>
+</head>
+<body>
+
+<!-- ══ HEADER ══ -->
+<header>
+  <div class="logo">
+    <div class="logo-icon">🤖</div>
+    <div>
+      <div class="logo-text">HARDWORKER AGENT</div>
+      <div class="logo-sub">Control Center v4</div>
+    </div>
+  </div>
+  <div class="header-right">
+    <div class="header-stat">
+      <div class="header-stat-val" id="h-capital">$0.00</div>
+      <div class="header-stat-lbl">Capital</div>
+    </div>
+    <div class="header-stat">
+      <div class="header-stat-val" id="h-cycle">0</div>
+      <div class="header-stat-lbl">Cycles</div>
+    </div>
+    <div class="header-stat">
+      <div class="header-stat-val" id="h-mode">PAPER</div>
+      <div class="header-stat-lbl">Mode</div>
+    </div>
+    <div class="status-pill">
+      <div class="status-dot" id="status-dot"></div>
+      <span id="status-label">CONNECTING</span>
+    </div>
+  </div>
+</header>
+
+<!-- ══ MAIN GRID ══ -->
+<div class="grid">
+
+  <!-- ════ LEFT: METRICS ════ -->
+  <div class="panel" style="grid-row:span 3;">
+    <div class="panel-title">System Resources</div>
+
+    <div class="section">
+      <div class="resource-row">
+        <div class="resource-label"><span>Agent CPU Usage</span><span id="cpu-pct">0%</span></div>
+        <div class="progress-wrap"><div class="progress-bar" id="cpu-bar" style="width:0%;background:var(--accent)"></div></div>
+      </div>
+      <div class="chart-wrap"><canvas id="cpu-chart"></canvas></div>
+    </div>
+
+    <div class="section">
+      <div class="resource-row">
+        <div class="resource-label"><span>Agent RAM (MB)</span><span id="ram-pct">0 MB</span></div>
+        <div class="progress-wrap"><div class="progress-bar" id="ram-bar" style="width:0%;background:var(--accent2)"></div></div>
+      </div>
+      <div class="chart-wrap"><canvas id="ram-chart"></canvas></div>
+    </div>
+
+    <div class="section">
+      <div class="resource-row">
+        <div class="resource-label"><span>Process RAM</span><span id="proc-ram">0 MB</span></div>
+      </div>
+      <div class="resource-row">
+        <div class="resource-label"><span>Process CPU</span><span id="proc-cpu">0%</span></div>
+      </div>
+      <div class="resource-row">
+        <div class="resource-label"><span>Net ↑</span><span id="net-sent">0 MB</span></div>
+      </div>
+      <div class="resource-row">
+        <div class="resource-label"><span>Net ↓</span><span id="net-recv">0 MB</span></div>
+      </div>
+    </div>
+
+    <div class="panel-title" style="margin-top:8px;">Agent Health</div>
+
+    <div class="metric">
+      <div class="metric-label">Survival Score</div>
+      <div class="metric-val blue" id="survival-score">—</div>
+      <div class="progress-wrap" style="margin-top:8px;"><div class="progress-bar" id="survival-bar" style="width:0%;background:var(--green)"></div></div>
+      <div class="metric-sub" id="health-state">—</div>
+    </div>
+
+    <div class="metric">
+      <div class="metric-label">RL Policy</div>
+      <div style="font-size:12px;color:var(--accent)" id="rl-status">—</div>
+      <div style="font-size:11px;color:var(--muted)" id="rl-signal">Last: —</div>
+    </div>
+
+    <div class="metric">
+      <div class="metric-label">Shadow Policy</div>
+      <div style="font-size:12px;color:var(--accent2)" id="shadow-status">—</div>
+      <div style="font-size:11px;color:var(--muted)" id="shadow-signal">Last: —</div>
+    </div>
+
+    <div class="metric">
+      <div class="metric-label">RL Training</div>
+      <div style="font-size:12px;" id="rl-training-status">—</div>
+      <div style="font-size:11px;color:var(--muted)" id="rl-trained-at">—</div>
+    </div>
+  </div>
+
+  <!-- ════ CENTER: NEURAL NET + LOGS ════ -->
+  <div class="panel">
+    <div class="panel-title">AI Decision Pipeline — Neural Network Activity</div>
+    <canvas id="nn-canvas" height="260"></canvas>
+  </div>
+
+  <!-- ════ RIGHT: CHAT ════ -->
+  <div class="panel" style="grid-row:span 3;">
+    <div class="panel-title">Talk to Agent</div>
+    <div class="chat-panel">
+      <div class="chat-messages" id="chat-messages">
+        <div class="chat-bubble agent">
+          <div class="agent-tag">🤖 AGENT</div>
+          Hi! I am your autonomous agent. Ask me about my performance, what I'm trading, or anything about the market.
+        </div>
+      </div>
+      <div class="chat-typing" id="chat-typing"></div>
+      <div class="chat-input-row">
+        <button class="mic-btn" id="mic-btn" title="Voice input">🎤</button>
+        <input class="chat-input" id="chat-input" type="text" placeholder="Ask the agent anything..." autocomplete="off"/>
+        <button class="chat-send" id="chat-send">Send</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ════ CENTER-BOTTOM ROW 1: POSITIONS ════ -->
+  <div class="panel">
+    <div class="panel-title">Open Positions</div>
+    <div id="positions-wrap">
+      <table class="pos-table">
+        <thead><tr><th>Symbol</th><th>Entry $</th><th>Current $</th><th>PnL</th></tr></thead>
+        <tbody id="positions-body">
+          <tr><td colspan="4" style="color:var(--muted);font-size:12px;padding:12px 4px">No open positions</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="panel-title" style="margin-top:8px;">AI Council Models</div>
+    <div id="council-models">—</div>
+    <div style="font-size:11px;color:var(--muted);margin-top:4px">Last decision: <span id="council-decision" style="color:var(--text)">—</span> (<span id="council-conf" style="color:var(--accent)">—</span> confidence)</div>
+
+    <div class="panel-title" style="margin-top:8px;">Research Watchlist</div>
+    <div id="watchlist">—</div>
+    <div style="font-size:11px;color:var(--muted)">Last research: <span id="last-research">never</span></div>
+  </div>
+
+  <!-- ════ CENTER-BOTTOM ROW 2: LIVE LOGS ════ -->
+  <div class="panel">
+    <div class="panel-title">Live Terminal</div>
+    <div class="log-terminal" id="log-terminal"></div>
+    <div style="font-size:11px;color:var(--muted)">Current Activity: <span id="current-activity" style="color:var(--accent)">—</span></div>
+  </div>
+
+</div>
+
+<script>
+// ════ WebSocket ════
+const wsProtocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
+const WS_URL = `${wsProtocol}//${location.host}/ws`;
+let ws;
+let wsConnected = false;
+
+function connectWS() {
+  ws = new WebSocket(WS_URL);
+  ws.onopen = () => {
+    wsConnected = true;
+    document.getElementById('status-dot').style.background = 'var(--green)';
+    document.getElementById('status-label').textContent = 'LIVE';
+  };
+  ws.onmessage = (ev) => {
+    const data = JSON.parse(ev.data);
+    if (data.type === 'update') {
+      updateState(data.state);
+      updateMetrics(data.metrics);
+      appendLogs(data.logs);
+    }
+  };
+  ws.onclose = () => {
+    wsConnected = false;
+    document.getElementById('status-dot').style.background = 'var(--red)';
+    document.getElementById('status-label').textContent = 'RECONNECTING';
+    setTimeout(connectWS, 3000);
+  };
+}
+connectWS();
+
+// ════ State Update ════
+function updateState(s) {
+  const capitalStr = `$${parseFloat(s.capital).toFixed(4)}`;
+  document.getElementById('h-capital').textContent = capitalStr;
+  document.getElementById('h-cycle').textContent = s.cycle_count;
+  document.getElementById('h-mode').textContent = s.mode;
+  document.getElementById('status-label').textContent = s.status;
+  document.getElementById('survival-score').textContent = `${parseFloat(s.survival_score).toFixed(1)}/100`;
+  document.getElementById('survival-bar').style.width = `${s.survival_score}%`;
+  const hEl = document.getElementById('health-state');
+  hEl.textContent = s.health_state;
+  const hColors = {HEALTHY:'var(--green)',CAUTION:'var(--yellow)',DEGRADED:'var(--yellow)',CRITICAL:'var(--red)',SUSPENDED:'var(--red)',STARTING:'var(--muted)'};
+  hEl.style.color = hColors[s.health_state] || 'var(--muted)';
+
+  document.getElementById('rl-status').textContent = s.rl_status;
+  document.getElementById('rl-signal').textContent = `Last: ${s.rl_last_signal}`;
+  document.getElementById('shadow-status').textContent = s.shadow_rl_status;
+  document.getElementById('shadow-signal').textContent = `Last: ${s.shadow_last_signal}`;
+  document.getElementById('rl-training-status').textContent = s.rl_training_status;
+  const rtColors = {'Idle':'var(--muted)','Training...':'var(--yellow)','Passed':'var(--green)','Failed':'var(--red)'};
+  document.getElementById('rl-training-status').style.color = rtColors[s.rl_training_status] || 'var(--text)';
+  document.getElementById('rl-trained-at').textContent = s.rl_last_trained_at ? `Last: ${s.rl_last_trained_at}` : 'Never trained';
+
+  // Positions
+  const tbody = document.getElementById('positions-body');
+  if (s.open_positions && s.open_positions.length > 0) {
+    tbody.innerHTML = s.open_positions.map(p => {
+      const pnl = p.unrealized_pnl !== undefined ? p.unrealized_pnl : '—';
+      const pnlVal = parseFloat(pnl);
+      const pnlColor = isNaN(pnlVal) ? 'var(--muted)' : (pnlVal >= 0 ? 'var(--green)' : 'var(--red)');
+      const cp = p.current_price !== undefined ? p.current_price : '—';
+      const formatPrice = (val) => {
+        let v = parseFloat(val);
+        if (isNaN(v)) return '—';
+        if (v >= 10) return v.toFixed(2);
+        if (v >= 0.01) return v.toFixed(4);
+        return v.toPrecision(4);
+      };
+      
+      return `<tr>
+        <td><span class="badge buy">${p.symbol}</span></td>
+        <td style="font-family:var(--mono)">$${formatPrice(p.entry_price)}</td>
+        <td style="font-family:var(--mono)">${cp !== '—' ? '$' + formatPrice(cp) : '—'}</td>
+        <td style="font-family:var(--mono);color:${pnlColor}">${pnl}</td>
+      </tr>`;
+    }).join('');
+  } else {
+    tbody.innerHTML = '<tr><td colspan="4" style="color:var(--muted);font-size:12px;padding:12px 4px">No open positions</td></tr>';
+  }
+
+  // Council
+  const modelsEl = document.getElementById('council-models');
+  if (s.active_models && s.active_models.length > 0) {
+    modelsEl.innerHTML = s.active_models.map(m => `<span class="model-tag"><span class="model-dot"></span>${m.split('/').pop()}</span>`).join('');
+  } else {
+    modelsEl.innerHTML = '<span style="color:var(--muted);font-size:12px">No active models</span>';
+  }
+  document.getElementById('council-decision').textContent = s.council_last_decision;
+  document.getElementById('council-conf').textContent = `${(parseFloat(s.council_last_confidence)*100).toFixed(0)}%`;
+
+  // Watchlist
+  const wlEl = document.getElementById('watchlist');
+  if (s.injected_watchlist && s.injected_watchlist.length > 0) {
+    wlEl.innerHTML = s.injected_watchlist.map(c => `<span class="watchlist-pill">${c}</span>`).join('');
+  } else {
+    wlEl.innerHTML = '<span style="color:var(--muted);font-size:12px">Dynamic (scanning top volume pairs)</span>';
+  }
+  document.getElementById('last-research').textContent = s.last_research_at || 'never';
+  document.getElementById('current-activity').textContent = s.current_activity;
+
+  // Animate NN nodes based on activity
+  updateNNActivity(s);
+}
+
+// ════ Metrics Update ════
+const cpuHistory = Array(60).fill(0);
+const ramHistory = Array(60).fill(0);
+
+function updateMetrics(m) {
+  document.getElementById('cpu-pct').textContent = `${m.process_cpu_percent.toFixed(1)}%`;
+  document.getElementById('cpu-bar').style.width = `${Math.min(m.process_cpu_percent, 100)}%`;
+  document.getElementById('ram-pct').textContent = `${m.process_ram_mb} MB`;
+  document.getElementById('ram-bar').style.width = `${Math.min(m.process_ram_mb/1024 * 100, 100)}%`;
+  document.getElementById('proc-ram').textContent = `Total: ${m.ram_total_gb} GB`;
+  document.getElementById('proc-cpu').textContent = `System: ${m.cpu_percent}%`;
+  document.getElementById('net-sent').textContent = `${m.net_sent_mb} MB`;
+  document.getElementById('net-recv').textContent = `${m.net_recv_mb} MB`;
+
+  cpuHistory.push(m.process_cpu_percent); cpuHistory.shift();
+  ramHistory.push(m.process_ram_mb); ramHistory.shift();
+  cpuChart.data.datasets[0].data = [...cpuHistory];
+  cpuChart.update('none');
+  ramChart.data.datasets[0].data = [...ramHistory];
+  ramChart.update('none');
+}
+
+// ════ Charts ════
+const chartDefaults = {
+  type:'line',
+  options:{
+    responsive:true, maintainAspectRatio:false, animation:false,
+    plugins:{legend:{display:false}},
+    scales:{
+      x:{display:false},
+      y:{display:false, min:0, max:100}
+    },
+    elements:{point:{radius:0}, line:{tension:.4, borderWidth:2}}
+  }
+};
+
+const cpuChart = new Chart(document.getElementById('cpu-chart'), {
+  ...chartDefaults,
+  data:{labels:Array(60).fill(''),datasets:[{data:Array(60).fill(0),borderColor:'var(--accent)',fill:true,backgroundColor:'rgba(0,212,255,.08)'}]}
+});
+const ramChart = new Chart(document.getElementById('ram-chart'), {
+  ...chartDefaults,
+  data:{labels:Array(60).fill(''),datasets:[{data:Array(60).fill(0),borderColor:'var(--accent2)',fill:true,backgroundColor:'rgba(123,92,255,.08)'}]}
+});
+
+// ════ Live Logs ════
+const logTerminal = document.getElementById('log-terminal');
+let loggedSet = new Set();
+
+function appendLogs(logs) {
+  if (!logs || !logs.length) return;
+  let changed = false;
+  logs.forEach(l => {
+    const key = `${l.ts}:${l.msg}`;
+    if (loggedSet.has(key)) return;
+    loggedSet.add(key);
+    const el = document.createElement('div');
+    el.className = `log-line log-${l.level}`;
+    el.textContent = l.msg;
+    logTerminal.appendChild(el);
+    changed = true;
+  });
+  if (changed) logTerminal.scrollTop = logTerminal.scrollHeight;
+  // Trim old entries
+  while (logTerminal.children.length > 200) logTerminal.removeChild(logTerminal.firstChild);
+}
+
+// ════ Neural Network Canvas ════
+const nnCanvas = document.getElementById('nn-canvas');
+const ctx = nnCanvas.getContext('2d');
+
+const NODES = [
+  // Layer 0 (Input)
+  {id:'market', label:'Market Data', x:.08, y:.5, color:'#5c9eff'},
+  // Layer 1 (Processing)
+  {id:'strategy', label:'AI Strategy', x:.28, y:.2, color:'#00d4ff'},
+  {id:'rl',       label:'RL Policy',  x:.28, y:.5, color:'#7b5cff'},
+  {id:'research', label:'Researcher', x:.28, y:.8, color:'#00e676'},
+  // Layer 2 (Council)
+  {id:'council',  label:'AI Council', x:.52, y:.35, color:'#ff9f00'},
+  {id:'shadow',   label:'Shadow RL',  x:.52, y:.65, color:'#ff6ec7'},
+  // Layer 3 (Governor)
+  {id:'governor', label:'Risk Governor', x:.76, y:.5, color:'#ff3d6b'},
+  // Layer 4 (Output)
+  {id:'trade',    label:'TRADE', x:.94, y:.5, color:'#00e676'},
+];
+
+const EDGES = [
+  ['market','strategy'], ['market','rl'], ['market','research'],
+  ['strategy','council'], ['rl','council'], ['rl','shadow'],
+  ['research','council'],
+  ['council','governor'], ['shadow','governor'],
+  ['governor','trade'],
+];
+
+let nnAnimFrame = 0;
+let activeNodes = new Set();
+let particlesList = [];
+
+function getNodePos(node) {
+  const r = nnCanvas.getBoundingClientRect();
+  return { x: node.x * nnCanvas.width, y: node.y * nnCanvas.height };
+}
+
+function drawNN() {
+  const W = nnCanvas.width = nnCanvas.offsetWidth;
+  const H = nnCanvas.height = 260;
+  ctx.clearRect(0,0,W,H);
+
+  // Draw edges
+  EDGES.forEach(([a,b]) => {
+    const na = NODES.find(n=>n.id===a), nb = NODES.find(n=>n.id===b);
+    const ax=na.x*W, ay=na.y*H, bx=nb.x*W, by=nb.y*H;
+    const active = activeNodes.has(a) || activeNodes.has(b);
+    ctx.beginPath();
+    ctx.moveTo(ax,ay); ctx.lineTo(bx,by);
+    ctx.strokeStyle = active ? 'rgba(0,212,255,.35)' : 'rgba(42,42,50,.8)';
+    ctx.lineWidth = active ? 1.5 : 1;
+    ctx.stroke();
+  });
+
+  // Draw particles
+  particlesList = particlesList.filter(p => p.life > 0);
+  particlesList.forEach(p => {
+    const t = 1 - p.life/p.maxLife;
+    const x = p.x0 + (p.x1-p.x0)*t;
+    const y = p.y0 + (p.y1-p.y0)*t;
+    ctx.beginPath();
+    ctx.arc(x,y,2.5,0,Math.PI*2);
+    ctx.fillStyle = p.color;
+    ctx.globalAlpha = p.life/p.maxLife;
+    ctx.fill();
+    ctx.globalAlpha = 1;
+    p.life -= 1;
+  });
+
+  // Draw nodes
+  NODES.forEach(node => {
+    const x=node.x*W, y=node.y*H;
+    const active = activeNodes.has(node.id);
+    const r = active ? 11 : 9;
+    
+    if (active) {
+      // Dynamic pulsing glow for processing state
+      const pulse = Math.sin(Date.now() / 150) * 0.5 + 0.5; // oscillates 0 to 1
+      const pulseR = r * (2.0 + pulse * 1.5);
+      const grad = ctx.createRadialGradient(x, y, r, x, y, pulseR);
+      grad.addColorStop(0, node.color + Math.floor(60 + pulse * 40).toString(16));
+      grad.addColorStop(1, 'transparent');
+      ctx.beginPath(); ctx.arc(x, y, pulseR, 0, Math.PI * 2);
+      ctx.fillStyle = grad; ctx.fill();
+    }
+
+    ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2);
+    ctx.fillStyle = active ? node.color : '#1e1e24';
+    ctx.strokeStyle = node.color;
+    ctx.lineWidth = 1.5;
+    ctx.fill(); ctx.stroke();
+
+    ctx.fillStyle = active ? '#fff' : 'rgba(255,255,255,0.7)';
+    ctx.font = `${active?'600':'500'} 10px Inter`;
+    ctx.textAlign = 'center';
+    ctx.fillText(node.label, x, y+24);
+  });
+}
+
+function spawnParticles(edgeId) {
+  const [a,b] = edgeId;
+  const na = NODES.find(n=>n.id===a), nb = NODES.find(n=>n.id===b);
+  if (!na||!nb) return;
+  const W=nnCanvas.width, H=260;
+  for (let i=0; i<3; i++) {
+    particlesList.push({
+      x0:na.x*W, y0:na.y*H,
+      x1:nb.x*W, y1:nb.y*H,
+      color:na.color, life:40+i*10, maxLife:40+i*10
+    });
+  }
+}
+
+const NODE_MAP = {
+  'market_data': 'market',
+  'ai_strategy': 'strategy',
+  'rl_policy': 'rl',
+  'researcher': 'research',
+  'ai_council': 'council',
+  'shadow_rl': 'shadow',
+  'risk_governor': 'governor',
+  'trade': 'trade'
+};
+
+let lastHandledEdge = '';
+
+function updateNNActivity(state) {
+  activeNodes.clear();
+  
+  if (state.active_pipeline_node && NODE_MAP[state.active_pipeline_node]) {
+    const activeId = NODE_MAP[state.active_pipeline_node];
+    activeNodes.add(activeId);
+  }
+
+  // If a specific edge fired from backend
+  if (state.pipeline_last_edge && state.pipeline_last_edge !== lastHandledEdge) {
+    lastHandledEdge = state.pipeline_last_edge;
+    const parts = state.pipeline_last_edge.split('->');
+    if (parts.length === 2) {
+      const a = NODE_MAP[parts[0]] || parts[0];
+      const b = NODE_MAP[parts[1]] || parts[1];
+      activeNodes.add(a);
+      activeNodes.add(b);
+      spawnParticles([a, b]);
+    }
+  }
+
+  // Fallback activity detection from real pipeline logs / current_activity
+  const activity = (state.current_activity || '').toLowerCase();
+  if (activity.includes('fetching market data') || activity.includes('scanning')) {
+    activeNodes.add('market');
+  } else if (activity.includes('ai strategy evaluating')) {
+    activeNodes.add('strategy');
+  } else if (activity.includes('rl policy evaluating')) {
+    activeNodes.add('rl');
+  } else if (activity.includes('deliberating')) {
+    activeNodes.add('council');
+  } else if (activity.includes('risk governor')) {
+    activeNodes.add('governor');
+  } else if (activity.includes('executing buy') || activity.includes('executing sell')) {
+    activeNodes.add('trade');
+  }
+}
+
+function animLoop() {
+  nnAnimFrame++;
+  drawNN();
+  requestAnimationFrame(animLoop);
+}
+animLoop();
+
+// ════ Chat ════
+const chatMessages = document.getElementById('chat-messages');
+const chatInput = document.getElementById('chat-input');
+const chatSend = document.getElementById('chat-send');
+const chatTyping = document.getElementById('chat-typing');
+const micBtn = document.getElementById('mic-btn');
+
+function addBubble(text, role) {
+  const div = document.createElement('div');
+  div.className = `chat-bubble ${role}`;
+  if (role === 'agent') {
+    div.innerHTML = `<div class="agent-tag">🤖 AGENT</div>${escapeHtml(text)}`;
+  } else {
+    div.textContent = text;
+  }
+  chatMessages.appendChild(div);
+  chatMessages.scrollTop = chatMessages.scrollHeight;
+}
+
+function escapeHtml(t) {
+  return t.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\n/g,'<br>');
+}
+
+async function sendChat() {
+  const text = chatInput.value.trim();
+  if (!text) return;
+  chatInput.value = '';
+  addBubble(text, 'user');
+  chatTyping.textContent = 'Agent is thinking...';
+  try {
+    const res = await fetch('/api/chat', {
+      method:'POST', headers:{'Content-Type':'application/json', 'Bypass-Tunnel-Reminder':'true'},
+      body:JSON.stringify({message:text})
+    });
+    const data = await res.json();
+    chatTyping.textContent = '';
+    const reply = data.reply || 'No response.';
+    addBubble(reply, 'agent');
+    
+    // Voice output (Gemini-style TTS)
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+      // Strip markdown/html for speech
+      const cleanText = reply.replace(/<[^>]+>/g, '').replace(/[*#]/g, '');
+      const utterance = new SpeechSynthesisUtterance(cleanText);
+      utterance.lang = 'en-US';
+      utterance.rate = 1.0;
+      utterance.pitch = 1.0;
+      window.speechSynthesis.speak(utterance);
+    }
+  } catch (e) {
+    chatTyping.textContent = '';
+    addBubble('Error connecting to agent.', 'agent');
+  }
+}
+
+chatSend.onclick = sendChat;
+chatInput.onkeydown = (e) => { if (e.key==='Enter') sendChat(); };
+
+// ════ Voice Input (Web Speech API) ════
+let isListening = false;
+let recognition = null;
+let finalTranscript = '';
+
+if ('webkitSpeechRecognition' in window || 'SpeechRecognition' in window) {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  recognition = new SR();
+  recognition.continuous = true;
+  recognition.interimResults = true;
+  recognition.lang = 'en-US';
+
+  recognition.onresult = (e) => {
+    let interim = '';
+    for (let i = e.resultIndex; i < e.results.length; i++) {
+      if (e.results[i].isFinal) finalTranscript += e.results[i][0].transcript;
+      else interim += e.results[i][0].transcript;
+    }
+    chatInput.value = finalTranscript + interim;
+  };
+
+  recognition.onend = () => {
+    isListening = false;
+    micBtn.classList.remove('active');
+    if (chatInput.value.trim().length > 0) {
+      sendChat();
+    }
+  };
+
+  recognition.onerror = (e) => {
+    isListening = false;
+    micBtn.classList.remove('active');
+    addBubble('Voice error: ' + (e.error || 'unknown'), 'agent');
+  };
+
+  micBtn.onclick = () => {
+    if (isListening) {
+      recognition.stop();
+    } else {
+      finalTranscript = '';
+      chatInput.value = '';
+      try {
+        recognition.start();
+        isListening = true;
+        micBtn.classList.add('active');
+      } catch (err) {
+        addBubble('Mic error: ' + err.message, 'agent');
+      }
+    }
+  };
+} else {
+  micBtn.title = 'Voice not supported in this browser';
+  micBtn.style.opacity = '.4';
+}
+</script>
+</body>
+</html>

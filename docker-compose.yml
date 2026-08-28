@@ -1,0 +1,17 @@
+version: '3.8'
+
+services:
+  agent:
+    build: .
+    container_name: autonomous-agent
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data
+      - ./logs:/app/logs
+    deploy:
+      resources:
+        limits:
+          cpus: '0.50'
+          memory: 500M

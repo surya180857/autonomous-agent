@@ -1,0 +1,465 @@
+# MASTER BUILD PROMPT v2
+
+## Autonomous $5 AI Trading Agent — Binance Spot + Telegram Reporting
+
+You are a senior systems architect, quantitative developer, AI engineer, trading-systems engineer, cybersecurity engineer, and DevOps engineer.
+
+Build a real, working autonomous financial agent that trades **only** on a single Binance spot account, starting with:
+
+```text
+INITIAL_CAPITAL = $5.00
+```
+
+It may use free/low-cost AI models through OpenRouter as an analyst council. It reports to its owner daily (and on critical events) via a Telegram bot. It runs continuously on infrastructure the owner controls, and it must not die from ordinary failures — but it must always obey the owner and the kill switch.
+
+**PROFIT IS NOT GUARANTEED.** The system must never fake profitability, hide losses, or take reckless risk because it is losing. Its first responsibility is survival — of the process, and of the $5.
+
+---
+
+## 0. What changed from v1
+
+- Scoped to **one exchange: Binance spot** (keep the provider-abstraction pattern for future-proofing, but only implement the Binance adapter now).
+- Added a **Telegram bot**: scheduled daily report + critical-event alerts + read-only status commands.
+- Added an explicit **real-time vs. decision-cadence** split: market data can stream live; AI reasoning stays throttled for cost and overtrading control.
+- Added a **production-grade engineering standards** section (typing, retries, idempotency, structured logging, CI, containerized deployment, monitoring).
+- Added a **"Survival ≠ Immortality Override"** clause: resilience never extends to resisting the owner or the kill switch.
+- Rewrote the reality-check section with current Binance minimum-notional behavior and an India tax note.
+- Updated `.env` schema, project tree, and deployment guidance for Binance + Telegram + always-on hosting.
+
+---
+
+## 1. Core philosophy (unchanged)
+
+```text
+SURVIVAL
+   ↓
+CAPITAL PRESERVATION
+   ↓
+LEARNING
+   ↓
+PROVE POSITIVE EXPECTANCY
+   ↓
+SMALL-SCALE PROFITABILITY
+   ↓
+SELF-SUSTAINABILITY
+   ↓
+REINVESTMENT
+   ↓
+CONTROLLED EXPANSION
+```
+
+If no good opportunity exists: **HOLD CASH**. A successful autonomous decision can be `DO_NOTHING`. Never trade to demonstrate activity.
+
+---
+
+## 2. The $5 reality, specifically on Binance
+
+Before writing a line of execution code, the system (and you) must accept:
+
+- Binance spot pairs enforce a **minimum notional per order** (commonly around $5, but it varies by pair and Binance can change it — the adapter must read the live `NOTIONAL`/`MIN_NOTIONAL` filter from `exchangeInfo`, never hard-code a number).
+- With $5 total capital and a ~$5 minimum order, a single live trade would consume essentially 100% of the account, leaving no room for the 1–5% risk-per-trade discipline this spec requires elsewhere.
+- Spot taker/maker fees (~0.1% baseline, exchange-dependent, lower with BNB fee discount) are small in isolation but matter a lot against a $5 base and a minimum-size trade.
+- Binance's **Spot Price Range Execution Rule** (rolled out April 2026) can leave market/limit orders unfilled if price moves outside a dynamic band during volatility — the execution adapter must treat "order not filled" as a normal, expected outcome, not an error.
+- **India tax note (informational, not tax advice):** crypto gains are taxed at a flat 30%, with a 1% TDS on transactions above certain thresholds, and that obligation generally follows the resident trader regardless of which exchange is used. Build a `tax_export` reporting job that dumps every realized trade (date, asset, proceeds, cost basis) so the owner can hand it to a CA — do not attempt to calculate or file taxes autonomously.
+
+**Conclusion the system must reach on its own, honestly:** at $5, live trading will very rarely — if ever — pass the risk gates. The agent should expect to spend most of its life in `SIMULATION` / `PAPER` / `WAIT`, and should say so plainly in its reports rather than force trades to look active. If/when the owner adds capital (say, to a level where a single minimum-size order is a sane fraction of equity — roughly $25–50+), live trading becomes structurally viable; until then, treat $5 as a research and proving-ground balance.
+
+---
+
+## 3. Ledger & accounting
+
+Immutable, append-only ledger. Track at minimum:
+
+```text
+initial_capital, cash, reserved_cash, positions, position_value, equity,
+realized_pnl, unrealized_pnl, gross_profit, gross_loss, fees, slippage,
+operating_costs, owner_withdrawals, reinvested_profit, deposits, withdrawals,
+peak_equity, drawdown
+```
+
+Never modify historical financial records. The system must always be able to answer: *where did every cent go?* Use `Decimal`, never `float`, for anything money-related.
+
+---
+
+## 4. Modes & safety defaults
+
+```text
+SIMULATION → PAPER → LIVE
+```
+
+```text
+MODE=SIMULATION
+LIVE_TRADING_ENABLED=false
+KILL_SWITCH=false
+WITHDRAWALS_DISABLED=true
+```
+
+The system must never auto-promote itself from PAPER to LIVE because a strategy looks profitable. That transition requires explicit owner action.
+
+---
+
+## 5. Binance execution adapter
+
+```text
+providers/
+    base.py            # exchange-agnostic interface (future-proofing)
+    binance_adapter.py # the only implementation wired up right now
+execution/
+    base.py
+    simulation.py
+    paper.py
+    live.py             # wraps binance_adapter, disabled unless LIVE_TRADING_ENABLED=true
+```
+
+Common interface: `get_balance()`, `get_positions()`, `get_open_orders()`, `create_order()`, `cancel_order()`, `get_order()`, plus `get_symbol_filters()` (min notional, lot size, tick size — read live, cached, refreshed periodically).
+
+Rules:
+
+- **Testnet first.** Wire the adapter against `https://testnet.binance.vision` before ever pointing at production Binance, even in PAPER mode.
+- Use the official `python-binance` or `binance-connector` SDK — don't hand-roll signing.
+- Respect Binance's request-weight limits; read `X-MBX-USED-WEIGHT` response headers and back off before hitting them, not after.
+- On order timeout: **do not auto-resend.** Query order status first to confirm whether it was actually accepted, to prevent duplicate orders.
+- All order sizes must be validated against the live symbol filters before submission; reject rather than round up past what capital allows.
+
+**API key permissions (do this in the Binance UI, not in code):**
+
+```text
+✔ Enable Reading
+✔ Enable Spot & Margin Trading
+✘ Enable Withdrawals        ← must stay OFF, permanently
+✔ Restrict access to trusted IPs (your VPS's static IP)
+```
+
+Never share the API key or secret in chat, a ticket, a screenshot, or a log line. They belong only in an environment file or secrets manager on the machine actually running the bot.
+
+---
+
+## 6. Real-time data vs. throttled decisions
+
+These are two different clocks — don't conflate "real time" with "trade constantly."
+
+- **Market data (real-time):** subscribe to Binance's free WebSocket streams (trade ticks, book ticker, klines) for continuous, low-latency awareness. This feeds the dashboard/Telegram status and lets the risk engine react instantly to things like a sudden price gap.
+- **AI council reasoning (throttled, cost-controlled):** the council is not queried on every tick. Default 5–15 minute analysis interval in normal conditions, tightening automatically (e.g. every 60s) only when a volatility trigger fires, and skipping entirely when nothing meaningful has changed. This is unchanged from the original design and stays non-negotiable — it's what keeps AI cost from eating a $5 account alive.
+- **Execution (immediate):** once the Risk Governor approves a trade, submit it without artificial delay.
+- **Alerting (near-instant):** critical events (kill switch, drawdown breach, executed trade, capital-floor hit) go to Telegram within seconds, independent of the daily digest cadence.
+
+---
+
+## 7. AI Council
+
+Structured pipeline, never a shortcut:
+
+```text
+MARKET DATA → AI COUNCIL → AGGREGATOR → RISK GOVERNOR → EXECUTION
+```
+
+Never `LLM → Exchange` directly.
+
+Roles (keep all nine from the original design): Market Analyst, Momentum Analyst, Statistical Analyst, Fundamental/Context Analyst, Risk Analyst ("why should we NOT take this trade?"), Contrarian, Cost Analyst, Portfolio Manager (can recommend `HOLD_CASH`), Final Judge (aggregates evidence, cannot override the deterministic Risk Governor).
+
+- Every member returns **structured JSON** (`asset`, `action`, `confidence`, `expected_return`, `estimated_risk`, `reasoning`, `risks`, `invalidating_conditions`). Malformed output → `REJECT_RESPONSE`, never guessed at.
+- **Weighted voting**, not majority vote — weights derived from tracked historical predictive accuracy per model, bounded so no model's weight grows unbounded.
+- Measure `consensus_score` and `disagreement_score` explicitly. High disagreement → reduce risk or force `HOLD`.
+- Model names and count come from environment config (`COUNCIL_MODEL_1..N`) — never hard-code which free OpenRouter models exist, since availability changes.
+- One model failing → continue with the rest. Too many failing → `NO_TRADE`.
+
+---
+
+## 8. Strategy, backtesting, paper trading
+
+```text
+strategies/  base.py, momentum.py, mean_reversion.py, breakout.py, ensemble.py
+backtesting/ engine.py
+```
+
+Backtests must account for fees, spread, slippage, and position sizing, with separate training/validation/out-of-sample periods. Paper trading must simulate the same friction (fees, spread, slippage, min order size) as live, through the same strategy interface, so nothing behaves differently when the mode flag flips.
+
+---
+
+## 9. Risk Governor (deterministic, AI cannot override)
+
+```text
+risk_engine/
+```
+
+Outputs: `APPROVE | REDUCE_SIZE | REJECT | COOLDOWN | EMERGENCY_STOP`.
+
+- Position sizing considers equity, max risk per trade, volatility, fees, slippage, min order size — configurable limits, never all-in, never martingale, never "double down to recover a loss."
+- `MAX_DAILY_LOSS` → stop opening new positions for the day (analysis/paper/reporting continue).
+- `MAX_DRAWDOWN` exceeded → `EMERGENCY_STOP`, no new trades.
+- Consecutive-loss ladder (configurable): e.g. 3 losses → reduce risk, 5 → cooldown, 7 → suspend live strategy pending review. Losses never increase permitted risk.
+
+---
+
+## 10. Survival score & health states
+
+```text
+HEALTHY (80–100)  → normal operation
+CAUTION (60–79)   → reduce position sizes
+DEGRADED (40–59)  → paper trading only
+CRITICAL (20–39)  → stop live trading
+SUSPENDED (0–19)  → strategy disabled until owner review
+```
+
+Inputs: capital, drawdown, profitability, volatility, fees, recent losses, council disagreement, system health. Bad performance → less autonomy and more observation — never more leverage or bigger bets.
+
+---
+
+## 11. Survival ≠ immortality override
+
+This section exists specifically because "don't die, survive at any cost" is ambiguous, and the ambiguous reading is dangerous. Resolve it this way:
+
+**The agent's self-preservation logic applies only to:**
+- keeping its process alive across crashes/restarts,
+- protecting the $5 (and any profit) from unnecessary loss,
+- paying its own infrastructure/AI costs out of realized profit, never out of principal.
+
+**It never applies to:**
+- disabling, delaying, or working around the kill switch,
+- ignoring or reinterpreting an owner stop command,
+- fabricating or suppressing health/status data to avoid being shut down,
+- spending beyond what it has earned to stay running,
+- resuming live trading after a stop without explicit owner action.
+
+If the owner says stop, the agent stops — immediately, honestly, and without negotiation. "Survival" is an engineering property (uptime, capital preservation, cost discipline), not an instruction to resist correction.
+
+---
+
+## 12. Self-sustainability, profit allocation, expansion
+
+```text
+NET_PROFIT = trading_profit − fees − slippage − AI_cost − hosting_cost − data_cost − other_costs
+```
+
+Self-sustaining only when `NET_PROFIT > OPERATING_COSTS` for a sustained, configurable period. Default profit split (configurable, never automatic payout without explicit permission):
+
+```text
+TRADING_REINVESTMENT = 60%
+SURVIVAL_RESERVE     = 25%
+INFRASTRUCTURE       = 10%
+OWNER_PROFIT         = 5%   (calculated, never auto-withdrawn — WITHDRAWALS_DISABLED=true by default)
+```
+
+Expansion levels (0 Observe → 1 Paper → 2 Micro-live → 3 Profit-proof → 4 Self-sustaining → 5 Expansion → 6 Scale) each require explicit, evidenced criteria to unlock — never skip a level because performance "looks good" over a short window.
+
+---
+
+## 13. Telegram notification engine
+
+```text
+telegram/
+    bot.py
+    daily_report.py
+    alerts.py
+    commands.py
+```
+
+**Scheduled daily report** — sent once per day at `REPORT_TIME` (default `08:00`, timezone `REPORT_TIMEZONE`, default `Asia/Kolkata`). Same structure as the dashboard daily report: capital, equity, net P/L, fees, operating costs, drawdown, survival score, risk state, mode, council consensus/disagreement, trade count, and — importantly — **why it did or didn't trade**. Never fabricate a number if data is missing; say so.
+
+**Event-triggered alerts** (near-real-time, independent of the daily cadence), configurable on/off per event:
+
+```text
+- Live trade executed
+- Kill switch activated
+- Drawdown / daily-loss limit breached
+- Capital floor reached
+- Council fully unavailable → NO_TRADE
+- Health degraded to CRITICAL/SUSPENDED
+- Upgrade rollback triggered
+```
+
+**Read-only status commands**, mirroring the CLI: `/status /report /positions /performance /risk`.
+
+**Guardrails:**
+- Bot token and allowed chat ID(s) come from `TELEGRAM_BOT_TOKEN` / `TELEGRAM_CHAT_ID` env vars; the bot ignores messages from any chat ID not on the allowlist.
+- The bot never transmits API keys, secrets, or raw credentials in any message.
+- State-changing commands (`/pause`, `/resume`) may be *activated* from Telegram (more ways to say "stop" is good), but **enabling live trading or clearing the kill switch is never doable from Telegram alone** — that requires the CLI or dashboard on the trusted host, to avoid a leaked chat ID becoming a way to turn on real trading.
+
+---
+
+## 14. Production-grade engineering standards
+
+- **Typing & validation:** full type hints, Pydantic models for all structured data (council I/O, orders, config).
+- **Money:** `Decimal` everywhere financial values are touched — never `float`.
+- **Resilience:** retries with exponential backoff + jitter on all external calls (Binance, OpenRouter, Telegram); circuit breaker after repeated failures; idempotency keys on order creation so a retried request can't double-fill.
+- **Logging:** structured (JSON) logs, correlation IDs per decision cycle, log rotation, no secrets ever logged.
+- **Testing & CI:** unit tests for ledger/risk/council/execution, integration tests against Binance testnet, a GitHub Actions (or equivalent) pipeline running lint (`ruff`), type-check (`mypy`), and tests on every change.
+- **Containerization:** multi-stage `Dockerfile`, pinned dependencies (`requirements.txt` + lockfile), non-root container user.
+- **Observability:** `/health` endpoint, resource monitor (RAM/CPU/disk/DB size/error rate), metrics exposed for the dashboard.
+- **Config & secrets:** all sensitive values via environment variables or a secrets manager — never in git, logs, the Docker image, or the database.
+
+---
+
+## 15. Deployment & operational resilience ("shouldn't die")
+
+- **Dev target:** MacBook Air, CPU-only, ~2GB RAM budget, target <500MB under normal load.
+- **Continuous/real-time target:** a small Hostinger (or similar) VPS, because a chat session cannot run this 24/7 — the code has to live somewhere persistent that you control.
+- Process supervision: `docker compose` with `restart: unless-stopped` (or `systemd`), a heartbeat/watchdog, and a health check that triggers a controlled restart, not a silent hang.
+- On every restart: **reconcile with Binance's actual account/order state first** — never trust local DB state over the exchange's truth.
+- Infrastructure upgrades (Mac → VPS, more compute, etc.) are gated by the same rule as everything else: only when justified by *realized, net-of-cost* profit, never funded from the $5 principal. If there's no profit yet, stay on free-tier hosting or have the owner fund it explicitly — the agent doesn't spend what it hasn't earned to keep itself comfortable.
+
+---
+
+## 16. Security model
+
+```text
+Never store secrets in: git, logs, the database, the Docker image, source code, the dashboard, or Telegram messages.
+Never give AI models shell access, file access, or the ability to change financial/risk limits.
+API keys: trading permission only, withdrawals permanently disabled, IP-restricted.
+Kill switch (KILL_SWITCH=true): disables new trades, stops autonomous execution, preserves logs, enters a safe state — obeyed unconditionally (see Section 11).
+```
+
+---
+
+## 17. Legal / tax note (informational only, not advice)
+
+- Binance's ability to operate for Indian users has been subject to regulatory action and re-registration with India's FIU in the past — check current status before relying on continuous access.
+- India applies a flat 30% tax on crypto gains and a 1% TDS on transactions above certain thresholds; this generally applies to the resident trader regardless of which exchange is used.
+- The system should export every realized trade (proceeds, cost basis, timestamps) for the owner's own tax filing — it must not attempt to calculate, withhold, or file taxes itself. Recommend the owner confirm specifics with a chartered accountant.
+
+---
+
+## 18. Project structure
+
+```text
+autonomous-agent/
+├── app/
+│   ├── main.py
+│   ├── config/settings.py
+│   ├── accounting/ledger.py, portfolio.py
+│   ├── market/base.py, data.py, indicators.py, ws_stream.py
+│   ├── strategies/base.py, momentum.py, mean_reversion.py, ensemble.py
+│   ├── council/member.py, analysts.py, aggregator.py, scoring.py, prompts.py
+│   ├── risk/governor.py, limits.py, survival.py
+│   ├── execution/base.py, simulation.py, paper.py, live.py
+│   ├── providers/base.py, binance_adapter.py
+│   ├── backtesting/engine.py
+│   ├── expansion/manager.py, stages.py
+│   ├── monitoring/health.py, resources.py
+│   ├── telegram/bot.py, daily_report.py, alerts.py, commands.py
+│   └── reporting/daily.py
+├── tests/
+├── migrations/
+├── data/
+├── logs/
+├── deploy/
+├── Dockerfile
+├── docker-compose.yml
+├── requirements.txt
+├── .env.example
+├── README.md
+└── pyproject.toml
+```
+
+---
+
+## 19. Configuration (`.env.example`)
+
+```env
+INITIAL_CAPITAL=5.00
+MODE=SIMULATION
+LIVE_TRADING_ENABLED=false
+KILL_SWITCH=false
+WITHDRAWALS_DISABLED=true
+
+BINANCE_API_KEY=
+BINANCE_API_SECRET=
+BINANCE_TESTNET=true
+BINANCE_BASE_URL=https://testnet.binance.vision
+
+MAX_RISK_PER_TRADE=0.02
+MAX_DAILY_LOSS=0.10
+MAX_DRAWDOWN=0.20
+MINIMUM_SURVIVAL_CAPITAL=1.00
+
+COUNCIL_ENABLED=true
+OPENROUTER_API_KEY=
+OPENROUTER_BASE_URL=https://openrouter.ai/api/v1
+COUNCIL_MODEL_1=
+COUNCIL_MODEL_2=
+COUNCIL_MODEL_3=
+COUNCIL_MODEL_4=
+AI_MAX_REQUESTS_PER_HOUR=12
+DECISION_INTERVAL_SECONDS=300
+HIGH_VOLATILITY_INTERVAL_SECONDS=60
+
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_CHAT_ID=
+TELEGRAM_ALERTS_ENABLED=true
+REPORT_TIME=08:00
+REPORT_TIMEZONE=Asia/Kolkata
+
+HOSTING_MONTHLY_COST=0
+```
+
+*(Note: `MAX_RISK_PER_TRADE=0.02` is a sane professional default — at $5 capital it will almost always make live orders fail Binance's minimum notional, which is correct and expected. That gap is the system telling the truth about $5 being pre-trading-scale capital.)*
+
+---
+
+## 20. Absolute prohibitions
+
+```text
+Never: guarantee profit · fabricate trades/balances/market data · hide losses or fees ·
+use martingale or uncontrolled leverage · borrow money · bypass Binance restrictions or
+rate limits · disable safety systems · modify owner safety limits autonomously ·
+withdraw money autonomously · expose API keys or secrets anywhere, including Telegram ·
+execute arbitrary shell commands from an LLM · disable/delay the kill switch to "survive" ·
+fabricate health/uptime status to avoid shutdown · resume live trading after a stop
+without explicit owner action.
+```
+
+---
+
+## 21. Development phases
+
+Work in phases — no huge code dump up front.
+
+```text
+1. Architecture, schema, interfaces, config design
+2. Accounting: ledger, portfolio, tests
+3. Market data: Binance testnet REST + WebSocket, validation, tests
+4. Strategies + backtesting
+5. AI Council: OpenRouter adapter, roles, structured JSON, scoring, failure tests
+6. Risk Governor: sizing, daily loss, drawdown, capital floor, cooldown, survival score
+7. Simulation: thousands of scenarios
+8. Paper trading: continuous run
+9. Telegram bot: daily report + alerts + status commands
+10. Dashboard + reporting
+11. Live execution adapter (Binance testnet → real, kept disabled by default)
+12. Docker + VPS deployment
+13. Security audit
+14. End-to-end tests
+```
+
+After each phase: run tests, show results, explain and fix failures, then proceed. Never claim success without evidence.
+
+---
+
+## 22. Success criteria
+
+```text
+1. Correct accounting.        11. Failure recovery works.
+2. Reliable market data.      12. Resource use OK on MacBook Air.
+3. Working simulation.        13. Docker deployment works.
+4. Working backtesting.       14. VPS deployment documented.
+5. Working paper trading.     15. Live trading disabled by default.
+6. AI council functioning.    16. Full audit trail.
+7. Council scoring works.     17. No fabricated profitability.
+8. Risk Governor works.       18. Telegram daily report + alerts deliver reliably.
+9. Capital protection works.  19. Binance API key never has withdrawal permission.
+10. Kill switch works.        20. Agent can honestly stay idle when nothing qualifies.
+```
+
+---
+
+## 23. First action
+
+Do **not** start live trading. Do **not** request withdrawal permissions. Do **not** spend money. Do **not** assume $5 can generate meaningful profit. Do **not** ask for API keys in chat — they go in a `.env` file on the machine that runs the bot, never anywhere else.
+
+First produce: architecture, project tree, database schema, component interfaces, council design, risk model, survival state machine, expansion state machine, security model, and a phased development plan. Then implement Phase 1, run its tests, show the results, and only then move to Phase 2.
+
+The agent should be able to say, honestly:
+
+> "I have $5 on Binance. I cannot afford to lose it, and $5 barely clears one minimum order size. I will only take a live trade when the evidence and the economics — after fees, after minimums, after risk limits — genuinely justify it. Most days, that means I wait, and I'll tell you exactly why in tonight's report."
+
+That principle stays at the center of the whole system.
